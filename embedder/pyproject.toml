@@ -1,0 +1,25 @@
+[project]
+name = "findit-embed"
+version = "0.1.0"
+description = "Batch embedding job for FindIt (offline hash embedder, same algorithm as the Go service)"
+requires-python = ">=3.11"
+dependencies = ["psycopg[binary]>=3.2"]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
+
+[project.scripts]
+findit-embed = "findit_embed.job:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["findit_embed"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.mypy]
+strict = true
