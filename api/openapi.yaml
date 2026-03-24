@@ -1,0 +1,94 @@
+openapi: 3.0.3
+info: {title: FindIt, version: 0.1.0, description: Hybrid keyword + vector product search over Postgres FTS and pgvector.}
+paths:
+  /healthz:
+    get: {summary: Liveness and dependency check, responses: {"200": {description: ok}, "503": {description: a dependency is down}}}
+  /metrics:
+    get: {summary: Prometheus metrics, responses: {"200": {description: text exposition}}}
+  /search:
+    get:
+      summary: Ranked search. First page ranks and snapshots; later pages read the snapshot.
+      parameters:
+        - {name: q, in: query, schema: {type: string}, description: required unless cursor is given}
+        - {name: filters, in: query, schema: {type: string}, example: "category=furniture,lighting;price=10..500;available=true"}
+        - {name: strategy, in: query, schema: {type: string, enum: [keyword, vector, hybrid, hybrid_personalized]}}
+        - {name: user, in: query, schema: {type: string}, description: enables personalization re-rank}
+        - {name: rewrite, in: query, schema: {type: boolean, default: true}}
+        - {name: limit, in: query, schema: {type: integer, default: 10}}
+        - {name: cursor, in: query, schema: {type: string}}
+      responses:
+        "200": {description: results, content: {application/json: {schema: {$ref: "#/components/schemas/Page"}}}}
+        "400": {description: bad query, filters or strategy}
+        "410": {description: cursor snapshot expired, re-run the query}
+  /items/{id}/similar:
+    get:
+      summary: Item-item recommendations (co-view plus embedding similarity)
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}, {name: limit, in: query, schema: {type: integer}}]
+      responses: {"200": {description: items}, "404": {description: unknown item}}
+  /events:
+    post:
+      summary: Record a view, click or purchase
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/Event"}}}
+      responses: {"202": {description: accepted}, "400": {description: invalid event}, "404": {description: unknown item}}
+  /recommendations/{user}:
+    get:
+      summary: Personalised recommendations; popularity fallback for cold-start users
+      parameters: [{name: user, in: path, required: true, schema: {type: string}}, {name: limit, in: query, schema: {type: integer}}]
+      responses: {"200": {description: items}}
+  /debug/explain:
+    get:
+      summary: Full ranking trace - rewrite, per-retriever rank and score, RRF contribution per signal, personalization
+      parameters:
+        - {name: q, in: query, required: true, schema: {type: string}}
+        - {name: filters, in: query, schema: {type: string}}
+        - {name: strategy, in: query, schema: {type: string}}
+        - {name: user, in: query, schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer}}
+      responses: {"200": {description: trace}, "400": {description: bad request}}
+components:
+  schemas:
+    Event:
+      type: object
+      required: [user, item, type]
+      properties:
+        user: {type: string}
+        session: {type: string}
+        item: {type: string}
+        type: {type: string, enum: [view, click, purchase]}
+    Item:
+      type: object
+      properties:
+        id: {type: string}
+        title: {type: string}
+        description: {type: string}
+        category: {type: string}
+        brand: {type: string}
+        price_cents: {type: integer}
+        in_stock: {type: boolean}
+    Page:
+      type: object
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            properties:
+              item: {$ref: "#/components/schemas/Item"}
+              scores:
+                type: object
+                description: per-signal contribution; final = keyword_rrf + vector_rrf + personalization
+                properties:
+                  keyword_rank: {type: integer}
+                  keyword_score: {type: number}
+                  keyword_rrf: {type: number}
+                  vector_rank: {type: integer}
+                  vector_score: {type: number}
+                  vector_rrf: {type: number}
+                  personalization: {type: number}
+                  final: {type: number}
+        total: {type: integer}
+        next_cursor: {type: string}
+        degraded: {type: array, items: {type: string}, description: components that were unavailable, e.g. vector}
+        cached: {type: boolean}
