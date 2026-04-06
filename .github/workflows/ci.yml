@@ -1,0 +1,37 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env: {POSTGRES_USER: findit, POSTGRES_PASSWORD: findit, POSTGRES_DB: findit}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U findit" --health-interval 3s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version: "1.26"}
+      - name: lint (vet + gofmt)
+        run: go vet ./... && test -z "$(gofmt -l .)"
+      - name: test (incl. Postgres/Redis contract tests)
+        env:
+          FINDIT_TEST_DATABASE_URL: postgres://findit:findit@localhost:5432/findit
+          FINDIT_TEST_REDIS_URL: redis://localhost:6379/0
+        run: go test -race -count=1 ./...
+  python:
+    runs-on: ubuntu-latest
+    defaults: {run: {working-directory: embedder}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+      - run: uv run ruff check . && uv run ruff format --check .
+      - run: uv run mypy findit_embed tests
+      - run: uv run pytest -q
